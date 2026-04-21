@@ -87,6 +87,7 @@ func main() {
 		// Database-backed endpoints (NEW - hierarchical blocks)
 		api.GET("/v2/journals", dbHandler.GetAllJournals)
 		api.GET("/v2/journals/:date", dbHandler.GetJournalByDate)
+		api.PUT("/v2/journals/:date", dbHandler.SaveJournal)
 		api.GET("/v2/blocks/:uuid", dbHandler.GetBlock)
 		api.GET("/v2/blocks", dbHandler.SearchBlocks)
 		api.GET("/v2/stats", dbHandler.GetStats)

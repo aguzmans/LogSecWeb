@@ -5,8 +5,10 @@ import (
 	"logsec-backend/internal/database"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 // DatabaseHandler handles database-backed requests with hierarchical blocks
@@ -282,6 +284,94 @@ func (h *DatabaseHandler) SearchBlocks(c *gin.Context) {
 		"results": results,
 		"total":   len(results),
 	})
+}
+
+// SaveJournal saves or updates a journal entry
+func (h *DatabaseHandler) SaveJournal(c *gin.Context) {
+	date := c.Param("date")
+
+	var req struct {
+		Content string `json:"content" binding:"required"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Start transaction
+	tx, err := h.db.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to start transaction"})
+		return
+	}
+	defer tx.Rollback()
+
+	// Create or update page
+	now := time.Now().Unix()
+	_, err = tx.Exec(`
+		INSERT INTO pages (id, title, is_journal, created_at, updated_at, word_count)
+		VALUES (?, ?, 1, ?, ?, 0)
+		ON CONFLICT(id) DO UPDATE SET updated_at = ?, word_count = 0
+	`, date, date, now, now, now)
+
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save page"})
+		return
+	}
+
+	// Delete existing blocks for this page
+	_, err = tx.Exec(`DELETE FROM blocks WHERE page_id = ?`, date)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete old blocks"})
+		return
+	}
+
+	// Parse content into blocks (simple line-based for now)
+	// In production, you'd parse markdown bullets properly
+	lines := strings.Split(req.Content, "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+
+		// Count leading spaces for indentation level
+		level := 0
+		for _, ch := range line {
+			if ch == ' ' || ch == '\t' {
+				level++
+			} else {
+				break
+			}
+		}
+		level = level / 2 // 2 spaces per indent
+
+		content := strings.TrimSpace(line)
+		blockUUID := uuid.New().String()
+
+		_, err = tx.Exec(`
+			INSERT INTO blocks (uuid, page_id, content, raw_content, level, created_at, updated_at, status)
+			VALUES (?, ?, ?, ?, ?, ?, ?, '')
+		`, blockUUID, date, content, line, level, now, now)
+
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save block"})
+			return
+		}
+
+		_ = i // prevent unused variable error
+	}
+
+	// Commit transaction
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to commit transaction"})
+		return
+	}
+
+	// Reload cache for this page
+	h.cache.LoadFromDatabase(h.db)
+
+	c.JSON(http.StatusOK, gin.H{"message": "Journal saved successfully", "date": date})
 }
 
 // GetStats returns database statistics
