@@ -1,0 +1,34 @@
+version: '3.8'
+
+services:
+  # Backend with database import
+  backend-import:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.new
+    container_name: logsec-import-test
+    environment:
+      - JOURNALS_PATH=/data/journals
+      - DB_PATH=/app/data/logsec.db
+    volumes:
+      - /Users/abel/Documents/LogSec/journals/journals:/data/journals:ro
+      - ./backend/data:/app/data
+    command: ["/app/import-journals"]
+
+  # Backend API server
+  backend-api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.new
+    container_name: logsec-backend-test
+    ports:
+      - "3001:3001"
+    environment:
+      - JOURNALS_PATH=/data/journals
+      - DB_PATH=/app/data/logsec.db
+      - PORT=3001
+    volumes:
+      - /Users/abel/Documents/LogSec/journals/journals:/data/journals:ro
+      - ./backend/data:/app/data
+    depends_on:
+      - backend-import

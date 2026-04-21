@@ -1,0 +1,65 @@
+# Multi-stage build for LogSec Backend with SQLite FTS5 support
+
+# Stage 1: Build
+FROM golang:1.23-alpine AS builder
+
+# Install build dependencies for SQLite with FTS5
+RUN apk add --no-cache \
+    gcc \
+    musl-dev \
+    sqlite-dev
+
+WORKDIR /app
+
+# Allow Go to download required toolchain version
+ENV GOTOOLCHAIN=auto
+
+# Copy go mod files
+COPY go.mod go.sum ./
+RUN go mod download
+
+# Copy source code
+COPY . .
+
+# Build with CGO enabled for SQLite
+# Use build tags to enable FTS5
+ENV CGO_ENABLED=1
+
+RUN go build -tags "fts5" -o /app/logsec-backend ./main.go
+RUN go build -o /app/init-db ./cmd/init-db/main.go
+RUN go build -o /app/import-journals ./cmd/import-journals/main.go
+
+# Stage 2: Runtime
+FROM alpine:latest
+
+# Install runtime dependencies
+RUN apk add --no-cache \
+    ca-certificates \
+    sqlite-libs \
+    tzdata
+
+WORKDIR /app
+
+# Copy binaries from builder
+COPY --from=builder /app/logsec-backend /app/logsec-backend
+COPY --from=builder /app/init-db /app/init-db
+COPY --from=builder /app/import-journals /app/import-journals
+
+# Create data directory
+RUN mkdir -p /app/data
+
+# Set environment variables
+ENV JOURNALS_PATH=/data/journals
+ENV DB_PATH=/app/data/logsec.db
+ENV GIN_MODE=release
+ENV PORT=3001
+
+# Expose port
+EXPOSE 3001
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://localhost:3001/api/health || exit 1
+
+# Run the application
+CMD ["/app/logsec-backend"]
